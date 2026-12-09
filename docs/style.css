@@ -94,3 +94,23 @@ footer{border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
 @media(max-width:860px){.hero-inner{gap:24px;padding-block:65px}.repo{display:none}.support{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:660px){.wrap{width:calc(100% - 32px)}.top-inner,.footer-inner{flex-wrap:wrap;gap:10px;padding-block:12px}.hero-inner,.map-grid,.objects,.trace-body{grid-template-columns:1fr}.hero-inner{padding-block:44px}.section{padding-block:40px}.reading{padding-top:0}#steps{border-right:0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.step-detail{padding:15px}summary{grid-template-columns:minmax(75px,22%) 1fr 19px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+.deep-header{background:linear-gradient(130deg,#0e1929,#152841);border-bottom:1px solid var(--line);padding-block:38px 42px}
+.deep-header h1{font-size:clamp(2.65rem,6vw,4rem);margin-top:0}
+.deep-version{margin-top:14px;color:var(--muted);font-size:.9rem}
+.deep-version a,.chapter-link a,.refs a{color:var(--mint)}
+.chapter-link{margin-top:16px}
+.chapter{max-width:850px;padding-block:39px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.chapter:last-child{border-bottom:0}
+.chapter h3{font-size:1.2rem;margin-top:22px}
+.chapter p{margin:.55em 0;color:var(--muted)}
+.refs{display:flex;flex-wrap:wrap;gap:4px 17px;padding:0;margin:12px 0 17px;list-style:none;font-size:.94rem}
+.refs a,.chapter-link a{text-decoration:underline;text-underline-offset:.2em}
+.value-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:17px 0}
+.value-flow div,.vm-layers div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.value-flow code{display:block;color:var(--mint)}
+.value-flow span,.vm-layers dd{color:var(--muted)}
+.vm-layers{display:grid;gap:8px;margin:13px 0}
+.vm-layers dt{font-weight:700}
+.vm-layers dd{margin:4px 0 0}
+@media(max-width:460px){.value-flow{grid-template-columns:1fr}.chapter{padding-block:29px}nav{gap:15px}}

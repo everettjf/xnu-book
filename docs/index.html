@@ -12,7 +12,7 @@
 <a class="skip" href="#main">跳到正文</a>
 <header class="top"><div class="wrap top-inner">
 <a class="brand" href="#main"><span class="mark" aria-hidden="true">X</span> XNU 源码导读</a>
-<nav aria-label="章节"><a href="#map">源码地图</a><a href="#trace">调用路径</a><a href="#reading">进阶阅读</a></nav>
+<nav aria-label="章节"><a href="#map">源码地图</a><a href="#trace">调用路径</a><a href="#reading">进阶阅读</a><a href="deep-dive.html">源码细读</a></nav>
 <a class="repo" href="https://github.com/apple-oss-distributions/xnu/">Apple OSS / XNU</a>
 </div></header>
 <main id="main">
@@ -54,6 +54,7 @@
 <div class="trace-body"><ol id="steps" aria-label="调用步骤"></ol><div class="step-detail" id="step-detail" aria-live="polite"></div></div>
 <noscript>开启 JavaScript 以查看交互调用路径。可从 <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/libsyscall/custom/__getpid.s#L159">ARM64 用户态入口</a> 开始阅读。</noscript>
 </div>
+<p class="chapter-link"><a href="deep-dive.html#syscall">细读 ARM64 返回约定和 PID 缓存</a></p>
 </div></section>
 <section class="wrap section" id="objects">
 <div class="section-head"><p class="eyebrow">KERNEL OBJECTS</p><h2>三个常见的内核对象</h2><p>读到“进程”时，先看代码正在操作哪一种对象。</p></div>
@@ -61,10 +62,12 @@
 <div><h3><code>proc</code> <span>BSD 进程</span></h3><p>描述 PID、父子关系、凭据和文件描述符等 Unix 进程状态。上面的 <code>getpid()</code> 从这里取 PID。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/sys/proc_internal.h#L271">查看 struct proc</a></div>
 <div><h3><code>task</code> <span>Mach 资源容器</span></h3><p>持有虚拟地址空间、IPC 空间和线程列表。BSD 代码通过 <code>proc_task()</code> 取出关联的 Mach task。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/task.h#L220">查看 struct task</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_proc.c#L1845">查看 proc_task()</a></div>
 <div><h3><code>thread</code> <span>执行与调度单位</span></h3><p>属于一个 task，保存调度、等待和机器相关状态。调度器选择实际在 CPU 上运行的线程。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/thread.h#L385">查看 struct thread</a></div>
-</div></section>
+</div>
+<p class="chapter-link"><a href="deep-dive.html#proc-task">细读 proc 与 task 的分配和关联</a></p>
+</section>
 <section class="wrap section reading" id="reading">
 <div class="section-head"><p class="eyebrow">READING PATHS</p><h2>沿着问题继续读</h2><p>每条路线从一个问题出发，给出相邻的源码入口和观察点。</p></div>
-<details open><summary><span>虚拟内存</span><span>访问一个尚未映射的地址时发生什么？</span></summary><div class="notes"><p>先看 ARM64 的 <code>handle_user_abort()</code> 怎样取得当前线程的 <code>map</code>，再跟 <code>vm_fault()</code> 看访问权限和页面映射如何处理。读代码时区分 <code>vm_map</code> 的虚拟地址区间、<code>vm_object</code> 的后备内容和 <code>pmap</code> 的硬件映射。部分故障可先尝试 <code>arm_fast_fault()</code>。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sleh.c#L1846">用户态异常</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L4195">vm_fault()</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_map.c">vm_map.c</a></div></details>
+<details open><summary><span>虚拟内存</span><span>访问一个尚未映射的地址时发生什么？</span></summary><div class="notes"><p>先看 ARM64 的 <code>handle_user_abort()</code> 怎样取得当前线程的 <code>map</code>，再跟 <code>vm_fault()</code> 看访问权限和页面映射如何处理。读代码时区分 <code>vm_map</code> 的虚拟地址区间、<code>vm_object</code> 的后备内容和 <code>pmap</code> 的硬件映射。部分故障可先尝试 <code>arm_fast_fault()</code>。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sleh.c#L1846">用户态异常</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L4195">vm_fault()</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_map.c">vm_map.c</a><a href="deep-dive.html#vm-fault">细读 ARM64 页故障与写时复制</a></div></details>
 <details><summary><span>线程调度</span><span>当前线程阻塞后，下一个线程怎么选？</span></summary><div class="notes"><p>从 <code>thread_block_reason()</code> 看当前线程怎样让出执行权，接着读 <code>thread_select()</code> 和 <code>thread_invoke()</code>，区分选择可运行线程与实际切换。继续看当前构建启用的调度策略如何实现队列选择。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/sched_prim.c#L3752">线程阻塞</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/sched_prim.c#L2328">选择线程</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/sched_prim.c#L2879">切换线程</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/doc/scheduler/sched_clutch_edge.md">Clutch / Edge 文档</a></div></details>
 <details><summary><span>Mach IPC</span><span>消息从用户态怎样到达接收方？</span></summary><div class="notes"><p>从 <code>mach_msg2_trap()</code> 看发送与接收的分支。发送侧读 <code>ipc_kmsg_send()</code>，接收侧看 <code>ipc_mqueue_receive()</code> 的取消息与等待。配合文档理解端口名、端口权利和内核中的消息对象。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/ipc/mach_msg.c#L927">Mach trap</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/ipc/ipc_kmsg.c#L5141">发送消息</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/ipc/ipc_mqueue.c#L876">接收消息</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/doc/mach_ipc/kmsg.md">消息对象文档</a></div></details>
 <details><summary><span>内核启动</span><span>机器相关初始化如何接到 BSD 初始化？</span></summary><div class="notes"><p>从 ARM64 的 <code>machine_startup()</code> 跟到 <code>kernel_bootstrap()</code>。启动流程跨越不同阶段，<code>bsd_init()</code> 在 <code>startup.c</code> 后续阶段中调用。对照启动文档看初始化钩子如何按子系统和 rank 排序。</p><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/machine_routines.c#L509">机器启动</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/startup.c#L502">内核引导</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/startup.c#L902">调用 bsd_init()</a><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/doc/lifecycle/startup.md">启动阶段文档</a></div></details>
