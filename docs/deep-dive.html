@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="从寄存器、对象布局与页故障分支深入阅读 XNU 源码。">
+<title>源码细读 · XNU 源码导读</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="top"><div class="wrap top-inner">
+<a class="brand" href="./"><span class="mark" aria-hidden="true">X</span> XNU 源码导读</a>
+<nav aria-label="章节"><a href="#syscall">系统调用</a><a href="#proc-task">进程与任务</a><a href="#vm-fault">页故障</a></nav>
+<a class="repo" href="https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.1.9">xnu-12377.1.9</a>
+</div></header>
+<main id="main">
+<header class="deep-header"><div class="wrap">
+<h1>源码细读</h1>
+<p class="intro">从三个具体问题进入 XNU。先看 ARM64 怎么把 PID 交回程序，再沿着线程找到进程，最后跟踪一次页故障。</p>
+<p class="deep-version">源码版本 <a href="https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.1.9"><code>xnu-12377.1.9</code></a></p>
+</div></header>
+
+<article class="wrap chapter" id="syscall">
+<header class="section-head"><h2>内核怎么把 PID 交回用户程序？</h2>
+<p>一次 <code>getpid()</code> 涉及三种值。<code>x16</code> 里的 20 用来找函数，内核函数返回的 0 表示成功，程序最后从 <code>x0</code> 得到的才是 PID。</p></header>
+
+<h3>调用号来自 <code>x16</code></h3>
+<p>ARM64 的用户态封装把 <code>SYS_getpid</code> 写入 <code>x16</code>，然后执行 <code>svc</code>。<code>svc</code> 指令使用固定的 <code>SWI_SYSCALL</code> 立即数。函数选择发生在内核里，<code>handle_svc()</code> 从保存的寄存器读取调用号，普通非负值进入 <code>unix_syscall()</code>。后者用调用号索引 <code>sysent</code>，再通过表项中的 <code>sy_call</code> 调用处理函数。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/libsyscall/custom/SYS.h#L451-L473">用户态汇编宏</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sleh.c#L2291-L2335">handle_svc()</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/dev/arm/systemcalls.c#L103-L127">BSD 查表</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/syscalls.master#L65">系统调用表中的编号 20</a></li>
+</ul>
+
+<h3>PID 先写进 <code>uu_rval[0]</code></h3>
+<p>分派层把当前线程的 <code>uu_rval[0]</code> 地址作为 <code>retval</code> 传入 BSD 的 <code>getpid()</code>。实现通过 <code>proc_getpid(p)</code> 读取进程 ID，经由这个指针写回，再返回 0。异常返回前，分派层按表项的返回类型更新保存的寄存器状态。<code>getpid()</code> 的整数结果因此进入 <code>x0</code>，用户程序恢复运行后便能取到 PID。</p>
+<div class="value-flow" aria-label="PID 传递顺序">
+<div><code>proc_getpid(p)</code><span>读取 PID</span></div>
+<div><code>uu_rval[0]</code><span>BSD 线程的结果槽</span></div>
+<div><code>saved x0</code><span>异常返回时恢复</span></div>
+</div>
+<p>同一个返回准备函数也定义了错误约定。普通错误把错误码放进保存的 <code>x0</code> 并设置进位标志，用户态封装按该标志进入 <code>cerror</code>。<code>ERESTART</code> 让保存的 PC 回退一条指令，<code>EJUSTRETURN</code> 则跳过常规的寄存器回填。这些是 BSD 分派器的通用分支。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/dev/arm/systemcalls.c#L179-L182">调用 sy_call</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_prot.c#L155-L159">getpid() 实现</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/dev/arm/systemcalls.c#L497-L541">准备 ARM64 返回状态</a></li>
+</ul>
+
+<h3><code>fork()</code> 之后，子进程会清空 PID 缓存</h3>
+<p>ARM64 封装把正数当成缓存命中，零表示可重新填充，负数记录进行中的 <code>vfork()</code>。普通 <code>fork()</code> 的子进程会继承包含缓存槽的地址空间状态，所以用户态子进程分支先把缓存清零。<code>vfork()</code> 期间父子临时共享地址空间，封装用负值让两边的 <code>getpid()</code> 都走内核，并在父进程返回或出错时减少进行中的计数。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/libsyscall/custom/__getpid.s#L143-L171">缓存状态和查询分支</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/libsyscall/custom/__fork.s#L135-L147">fork() 子进程分支</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/libsyscall/custom/__vfork.s#L201-L236">vfork() 的缓存计数</a></li>
+</ul>
+</article>
+
+<article class="wrap chapter" id="proc-task">
+<header class="section-head"><h2><code>proc</code> 和 <code>task</code> 分工，分配时放在一起</h2>
+<p>这个版本把 BSD 的进程对象和 Mach 的任务对象放在同一块内核分配区里。两者仍有各自的状态，代码通过访问器确认关联是否有效。</p></header>
+
+<h3>一块分配区，两套状态</h3>
+<p><code>task_zone_init()</code> 先按对方结构体所需的对齐量调整两个结构的大小，再用总大小创建 <code>proc_task_zone</code>。<code>proc_get_task_raw()</code> 把 <code>proc</code> 地址加上对齐后的 <code>proc_struct_size</code> 得到 <code>task</code> 地址，反向则减去同一偏移。</p>
+<p>算出地址以后还要看关联状态。<code>proc_task()</code> 用 <code>P_LHASTASK</code> 决定是否返回该地址，反向的 <code>get_bsdtask_info()</code> 则检查 <code>task_has_proc()</code>。所以读到能返回 <code>NULL</code> 的访问器时，要追它检查的标志和调用者的生命周期约定。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/task.c#L1211-L1219">分配区与对齐</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_proc.c#L1844-L1875">关联标志和地址换算</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/bsd_kern.c#L91-L96">从 task 找 proc</a></li>
+</ul>
+
+<h3><code>getpid()</code> 从当前线程直接取 <code>proc</code></h3>
+<p>顺着 <code>handle_svc()</code> 读会遇到 <code>get_bsdthreadtask_info(thread)</code>。它的实现直接从线程的只读数据取 <code>tro_proc</code>。同一结构还保存 <code>tro_task</code>。在这个调用点，先沿线程的关联拿到 BSD 进程，再将它传给系统调用实现。想确认 PID 真存在哪里，可以继续追到 <code>proc_getpid()</code> 读取的 <code>p_pid</code>。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sleh.c#L2327-L2334">传入当前进程</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/bsd_kern.c#L110-L114">线程访问器</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/kern/thread.h#L200-L209">线程只读数据字段</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_proc.c#L1300-L1308">proc_getpid()</a></li>
+</ul>
+</article>
+
+<article class="wrap chapter" id="vm-fault">
+<header class="section-head"><h2>页故障发生时，先判断该做哪种修复</h2>
+<p>ARM64 用户态内存访问触发异常后，内核可能更新已有映射的状态，也可能需要从 VM 对象取页，或者把无效访问作为异常上报。</p></header>
+
+<h3>有些故障可以在 <code>pmap</code> 层解决</h3>
+<p><code>handle_user_abort()</code> 从当前线程取得 <code>vm_map</code>。当故障类型属于 VM 故障、同时又不是地址翻译故障时，它先尝试 <code>arm_fast_fault()</code>，处理某些已有映射的引用或修改状态。如果快路径没有成功，才调用 <code>vm_fault()</code>。同一条 ARM64 异常入口因此可以把简单的映射修复与完整的 VM 查询分开处理。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sleh.c#L1867-L1908">ARM64 用户态 VM 故障分支</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/arm64/sptm/pmap/pmap.c#L8385">arm_fast_fault() 的 SPTM 实现</a></li>
+</ul>
+
+<h3>完整路径需要回答三个问题</h3>
+<dl class="vm-layers">
+<div><dt><code>vm_map</code> · 这段地址允许访问吗？</dt><dd><code>vm_map_lookup_and_lock_object()</code> 查找地址所属的映射，并返回后备对象、对象内偏移和有效权限等信息。</dd></div>
+<div><dt><code>vm_object</code> · 应该用哪一页？</dt><dd>内核根据对象和偏移定位页面。路径可能复用已驻留的页，也可能为匿名内存填零，或在写时复制时创建私有页。</dd></div>
+<div><dt><code>pmap</code> · CPU 应该怎样访问该页？</dt><dd>取得可用页后，VM 可经 <code>vm_fault_enter()</code> 等路径更新硬件所用的映射，传递虚拟地址、页和权限。</dd></div>
+</dl>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L4598-L4612">地址查询</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L6209-L6221">通用取页路径</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L5237-L5253">安装映射的调用示例</a></li>
+</ul>
+
+<h3>写时复制为什么会触发页故障？</h3>
+<p>以私有、可写的映射为例，多个映射可以暂时从同一个后备页读取内容。首次写入触发故障，给内核一次建立私有副本的机会。<code>vm_fault_page()</code> 有一条具体分支，找到的页来自更下层的后备对象，访问又是写入，于是分配一页并复制原内容，让写入落在顶层对象自己的页上。若映射本身不允许写入，权限查询可以在取页之前就返回错误。</p>
+<ul class="refs">
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L2197-L2246">从后备对象复制页面</a></li>
+<li><a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/osfmk/vm/vm_fault.c#L4598-L4624">查询失败和提前返回</a></li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap footer-inner"><a href="./">返回 XNU 源码导读</a><a href="https://github.com/apple-oss-distributions/xnu/commit/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea"><code>f6217f891ac0</code></a></div></footer>
+</body>
+</html>
