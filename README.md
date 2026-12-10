@@ -16,4 +16,8 @@ python3 -m http.server 8000 --directory docs
 
 打开 <http://localhost:8000/>。GitHub Pages 从 `main` 分支的 `docs/` 目录发布，网页直接使用该目录里的 HTML、CSS 和 JavaScript。
 
-源码链接固定到 Apple 的 `xnu-12377.1.9`。网页中的代码片段来自该版本，适用上游源码中的许可条款。详见 [Apple XNU 许可文件](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/APPLE_LICENSE)。
+## 许可
+
+原创中文内容采用 CC BY 4.0，原创站点实现采用 MIT，XNU 源码节选适用上游许可。
+
+[许可范围及全文](LICENSE.md) · [第三方源码声明](docs/licenses/THIRD_PARTY_NOTICES.md)

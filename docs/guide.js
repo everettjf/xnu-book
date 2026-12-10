@@ -1,3 +1,5 @@
+// Original viewer logic: MIT. Original guide text and pseudocode: CC BY 4.0.
+// XNU excerpts: see licenses/THIRD_PARTY_NOTICES.md.
 'use strict';
 
 const source = 'https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/';
@@ -42,9 +44,10 @@ const paths = {
       name: '查表调用实现',
       space: '内核态 · BSD 分派',
       description: 'unix_syscall() 用调用号索引 sysent，由表项的 sy_call 调用实际函数。getpid 没有用户参数，其表项由构建脚本根据 syscalls.master 生成。',
-      excerpt: [
-        'syscode = (code < nsysent) ? code : SYS_invalid;',
-        'callp   = &sysent[syscode];',
+      pseudocode: [
+        '如果调用号超出表范围，使用无效调用表项',
+        '根据调用号找到对应表项',
+        '调用该表项指定的处理函数',
       ],
       file: 'bsd/dev/arm/systemcalls.c#L90-L123',
       extra: ['查看 sy_call 调用', 'bsd/dev/arm/systemcalls.c#L181'],
@@ -113,11 +116,13 @@ function showStep(index) {
 
   const pre = document.createElement('pre');
   pre.tabIndex = 0;
-  pre.setAttribute('aria-label', '源码节选');
-  pre.append(element('code', step.excerpt.join('\n')));
+  const exampleLabel = step.pseudocode ? '流程伪代码' : '源码节选';
+  pre.setAttribute('aria-label', exampleLabel);
+  pre.append(element('code', (step.pseudocode ?? step.excerpt).join('\n')));
   detail.replaceChildren(
     element('h3', step.name),
     element('p', step.description),
+    element('small', exampleLabel),
     pre,
     link(step.file.replace(/#L/, ' · L'), step.file),
   );
